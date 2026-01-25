@@ -1,188 +1,218 @@
-import re
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import messagebox
+import pandas as pd
 
-try:
-    import enchant
-except ImportError:
-    raise SystemExit("Missing dependency. Run: pip install pyenchant")
+CSV_PATH = "sentences.csv"  # change this if needed
+SENTENCE_COLUMN = "sentence" # the column name in your CSV
 
-WORD_RE = re.compile(r"[A-Za-z']+")
 
-class TypoCheckerApp(tk.Tk):
+class SentenceTrainer(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Typo Checker")
-        self.geometry("900x600")
 
-        # Spell checker dictionary (change to your language if available)
-        self.dict = enchant.Dict("en_US")
+        self.title("English Sentence Trainer")
+        self.geometry("700x400")
 
-        # Track typos as list of (start_index, end_index, word)
-        self.typos = []
-        self.typo_cursor = -1
-
-        self._build_ui()
-        self._bind_shortcuts()
-
-    def _build_ui(self):
-        top = ttk.Frame(self)
-        top.pack(fill="x", padx=10, pady=8)
-
-        ttk.Label(top, text="Shortcuts: Ctrl+K Check | F2 Next | Shift+F2 Prev | Ctrl+. Suggestions | Ctrl+L Clear highlights").pack(anchor="w")
-
-        self.text = tk.Text(self, wrap="word", undo=True, font=("Segoe UI", 12))
-        self.text.pack(fill="both", expand=True, padx=10, pady=(0, 10))
-
-        # Red highlight for typos
-        self.text.tag_configure("typo", foreground="red")
-
-        # Active typo (currently selected) - red background for visibility
-        self.text.tag_configure("typo_active", background="#ffd6d6")
-
-        # Status bar
-        self.status = tk.StringVar(value="Ready.")
-        bar = ttk.Label(self, textvariable=self.status, anchor="w")
-        bar.pack(fill="x", padx=10, pady=(0, 8))
-
-    def _bind_shortcuts(self):
-        # Preference for shortcut function: everything important has a keybind
-        self.bind_all("<Control-k>", lambda e: self.check_typos())
-        self.bind_all("<F2>", lambda e: self.next_typo())
-        self.bind_all("<Shift-F2>", lambda e: self.prev_typo())
-        self.bind_all("<Control-period>", lambda e: self.show_suggestions())
-        self.bind_all("<Control-l>", lambda e: self.clear_highlights())
-
-        # Optional: re-check after typing pause (simple debounce)
-        self._after_id = None
-        self.text.bind("<KeyRelease>", self._debounced_recheck)
-
-    def _debounced_recheck(self, _event):
-        # Debounce so it doesn't run on every keystroke immediately
-        if self._after_id is not None:
-            self.after_cancel(self._after_id)
-        self._after_id = self.after(500, self.check_typos)
-
-    def clear_highlights(self):
-        self.text.tag_remove("typo", "1.0", "end")
-        self.text.tag_remove("typo_active", "1.0", "end")
-        self.typos.clear()
-        self.typo_cursor = -1
-        self.status.set("Cleared highlights.")
-
-    def check_typos(self):
-        self.clear_highlights()
-
-        content = self.text.get("1.0", "end-1c")
-        if not content.strip():
-            self.status.set("Nothing to check.")
-            return
-
-        for match in WORD_RE.finditer(content):
-            word = match.group(0)
-            # Skip single-letter words except "a" and "I"
-            if len(word) == 1 and word.lower() not in ("a", "i"):
-                continue
-
-            if not self.dict.check(word):
-                start_char = match.start()
-                end_char = match.end()
-
-                start_index = self._char_to_index(start_char)
-                end_index = self._char_to_index(end_char)
-
-                self.text.tag_add("typo", start_index, end_index)
-                self.typos.append((start_index, end_index, word))
-
-        if self.typos:
-            self.status.set(f"Found {len(self.typos)} possible typos. Press F2 to jump to the next one.")
-            self.typo_cursor = -1
-            self.next_typo()
-        else:
-            self.status.set("No typos found.")
-
-    def next_typo(self):
-        if not self.typos:
-            self.status.set("No typos to navigate.")
-            return
-
-        self._clear_active()
-        self.typo_cursor = (self.typo_cursor + 1) % len(self.typos)
-        self._activate_cursor()
-
-    def prev_typo(self):
-        if not self.typos:
-            self.status.set("No typos to navigate.")
-            return
-
-        self._clear_active()
-        self.typo_cursor = (self.typo_cursor - 1) % len(self.typos)
-        self._activate_cursor()
-
-    def show_suggestions(self):
-        if not self.typos:
-            self.status.set("No typos available for suggestions.")
-            return
-
-        start_i, end_i, word = self.typos[self.typo_cursor]
-        suggestions = self.dict.suggest(word)[:8]
-        if not suggestions:
-            messagebox.showinfo("Suggestions", f"No suggestions for: {word}")
-            return
-
-        # Small popup menu near cursor
-        menu = tk.Menu(self, tearoff=0)
-        for s in suggestions:
-            menu.add_command(label=s, command=lambda repl=s: self._replace_current_typo(repl))
-        menu.add_separator()
-        menu.add_command(label="Ignore (remove highlight)", command=self._ignore_current_typo)
-
+        # Load sentences from CSV
         try:
-            x, y, _, _ = self.text.bbox(start_i)
-            abs_x = self.text.winfo_rootx() + x
-            abs_y = self.text.winfo_rooty() + y + 20
-            menu.tk_popup(abs_x, abs_y)
-        finally:
-            menu.grab_release()
+            df = pd.read_csv(CSV_PATH)
+            # df = pd.read_excel("sentences.xlsx")  # <-- your XLSX file
 
-    def _replace_current_typo(self, replacement: str):
-        start_i, end_i, _word = self.typos[self.typo_cursor]
-        self.text.delete(start_i, end_i)
-        self.text.insert(start_i, replacement)
-        self.check_typos()  # re-check after replacement
-
-    def _ignore_current_typo(self):
-        start_i, end_i, _word = self.typos[self.typo_cursor]
-        self.text.tag_remove("typo", start_i, end_i)
-        # remove from list and adjust cursor
-        del self.typos[self.typo_cursor]
-        if not self.typos:
-            self.typo_cursor = -1
-            self.status.set("All typos cleared/ignored.")
+        except Exception as e:
+            messagebox.showerror("Error", f"Failed to read CSV file:\n{e}")
+            self.destroy()
             return
-        self.typo_cursor %= len(self.typos)
-        self._activate_cursor()
 
-    def _activate_cursor(self):
-        start_i, end_i, word = self.typos[self.typo_cursor]
-        self.text.tag_add("typo_active", start_i, end_i)
-        self.text.see(start_i)
-        self.text.mark_set("insert", start_i)
-        self.text.focus_set()
-        self.status.set(f"[{self.typo_cursor+1}/{len(self.typos)}] Possible typo: {word} | Ctrl+. for suggestions")
+        if SENTENCE_COLUMN not in df.columns:
+            messagebox.showerror(
+                "Error",
+                f"CSV must have a column named '{SENTENCE_COLUMN}'"
+            )
+            self.destroy()
+            return
 
-    def _clear_active(self):
-        self.text.tag_remove("typo_active", "1.0", "end")
+        self.sentences = df[SENTENCE_COLUMN].dropna().tolist()
+        if not self.sentences:
+            messagebox.showerror("Error", "No sentences found in CSV.")
+            self.destroy()
+            return
 
-    def _char_to_index(self, char_offset: int) -> str:
-        # Convert 0-based character offset into Tkinter Text index ("line.column")
-        content_up_to = self.text.get("1.0", "end-1c")
-        # Compute line/column from offset using Python string
-        before = content_up_to[:char_offset]
-        line = before.count("\n") + 1
-        col = char_offset - (before.rfind("\n") + 1 if "\n" in before else 0)
-        return f"{line}.{col}"
+        self.index = 0  # current sentence index
+
+        # --- UI elements ---
+
+        # Target sentence label
+        self.sentence_label = tk.Label(
+            self,
+            text="",
+            font=("Arial", 16),
+            wraplength=650,
+            justify="left"
+        )
+        self.sentence_label.pack(pady=20)
+
+        # Instruction label
+        self.instruction_label = tk.Label(
+            self,
+            text="Type the sentence exactly as shown above:",
+            font=("Arial", 12)
+        )
+        self.instruction_label.pack()
+
+        # Text widget for user input (so we can color words)
+        self.answer_text = tk.Text(self, height=3, font=("Arial", 14))
+        self.answer_text.pack(padx=20, pady=10, fill="x")
+
+        # Skip checkbox
+        self.skip_var = tk.BooleanVar()
+        self.skip_check = tk.Checkbutton(
+            self,
+            text="Skip this sentence (I don't want to see this one anymore)",
+            variable=self.skip_var,
+            font=("Arial", 10)
+        )
+        self.skip_check.pack(pady=(0, 10))
+
+        # Buttons frame
+        btn_frame = tk.Frame(self)
+        btn_frame.pack(pady=10)
+
+        self.check_button = tk.Button(
+            btn_frame,
+            text="Check Answer",
+            command=self.check_answer,
+            width=15
+        )
+        self.check_button.grid(row=0, column=0, padx=5)
+
+        self.next_button = tk.Button(
+            btn_frame,
+            text="Next Sentence",
+            command=self.next_sentence,
+            width=15
+        )
+        self.next_button.grid(row=0, column=1, padx=5)
+
+        # Feedback label
+        self.feedback_label = tk.Label(self, text="", font=("Arial", 12))
+        self.feedback_label.pack(pady=5)
+
+        # Configure tag for mistakes
+        self.answer_text.tag_config("mistake", background="yellow")
+
+        # Show the first sentence
+        self.show_sentence()
+
+    def show_sentence(self):
+        """Display the current sentence and reset UI state."""
+        sentence = self.sentences[self.index]
+        self.sentence_label.config(text=f'"{sentence}"')
+        self.answer_text.delete("1.0", "end")
+        self.answer_text.tag_remove("mistake", "1.0", "end")
+        self.feedback_label.config(text="")
+        self.skip_var.set(False)
+
+    def next_sentence(self):
+        """Move to the next sentence.
+        If skip box is checked, just move on without checking."""
+        self.index = (self.index + 1) % len(self.sentences)
+        self.show_sentence()
+
+    def check_answer(self):
+        """Check the user's answer and highlight first incorrect word."""
+        # If skip is selected, just jump to next sentence
+        if self.skip_var.get():
+            self.next_sentence()
+            return
+
+        target = self.sentences[self.index].strip()
+        user_text = self.answer_text.get("1.0", "end-1c").strip()
+
+        # Clear previous highlights
+        self.answer_text.tag_remove("mistake", "1.0", "end")
+
+        # Exact match?
+        if user_text == target:
+            self.feedback_label.config(text="✅ Correct! Great job.")
+            return
+
+        # Not correct -> highlight first incorrect word
+        self.highlight_first_mistake(target, user_text)
+
+    def highlight_first_mistake(self, target_sentence, user_sentence):
+        """Find the first incorrect word and highlight it in yellow."""
+        target_words = target_sentence.split()
+        user_words = user_sentence.split()
+
+        mismatch_index = None
+        min_len = min(len(target_words), len(user_words))
+
+        # Find first word that differs
+        for i in range(min_len):
+            if target_words[i] != user_words[i]:
+                mismatch_index = i
+                break
+
+        # If all common prefix words match but lengths differ
+        if mismatch_index is None:
+            if len(user_words) != len(target_words):
+                mismatch_index = min_len
+
+        # Prepare feedback message
+        if mismatch_index is None:
+            # Should not happen because we already know sentences differ
+            self.feedback_label.config(text="❌ Incorrect.")
+            return
+
+        # Build message
+        if mismatch_index < len(target_words):
+            expected = target_words[mismatch_index]
+        else:
+            expected = "(extra word)"
+
+        if mismatch_index < len(user_words):
+            got = user_words[mismatch_index]
+        else:
+            got = "(missing word)"
+
+        self.feedback_label.config(
+            text=f'❌ Incorrect. Expected word: "{expected}", but you wrote: "{got}".'
+        )
+
+        # Highlight the incorrect word in the user input if it exists
+        if mismatch_index >= len(user_words):
+            # The user is missing a word; nothing to highlight
+            return
+
+        full_text = self.answer_text.get("1.0", "end-1c")
+        word_to_highlight = user_words[mismatch_index]
+
+        # Find character positions of each word manually
+        index_in_chars = 0
+        current_word_index = 0
+
+        while current_word_index < len(user_words) and index_in_chars < len(full_text):
+            # Skip spaces
+            while index_in_chars < len(full_text) and full_text[index_in_chars].isspace():
+                index_in_chars += 1
+
+            start = index_in_chars
+            # Move over characters of this word
+            while (index_in_chars < len(full_text)
+                   and not full_text[index_in_chars].isspace()):
+                index_in_chars += 1
+            end = index_in_chars
+
+            if current_word_index == mismatch_index:
+                # Highlight this range
+                start_index = f"1.0+{start}c"
+                end_index = f"1.0+{end}c"
+                self.answer_text.tag_add("mistake", start_index, end_index)
+                break
+
+            current_word_index += 1
+
 
 if __name__ == "__main__":
-    app = TypoCheckerApp()
+    app = SentenceTrainer()
     app.mainloop()
